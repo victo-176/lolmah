@@ -410,8 +410,8 @@ except Exception as _pe_err:
     def build_otp_group_message(number, otp, service=None, iso=None, number_link=None, channel_link=None, **kwargs):
         import re as _re
         digits = _re.sub(r"\D", "", str(number or ""))
-        # Full number, no masking (same rule as the real card builder).
-        disp = ("+" + digits) if digits else str(number or "")
+        # Group posts show a masked number (same rule as the real card builder).
+        disp = _mask_group_number(digits) if digits else str(number or "")
         iso_v = str(iso or "UN").upper()
         svc = str(service or "OTP")
         otp_s = str(otp or "")
@@ -2794,7 +2794,7 @@ def _credited_recently(user_id, otp, seconds=90, number=None, conn=None):
 
 
 def credit_otp_for_user(user_id, number, service=None, otp=None, price=None,
-                        service_hint=None, sms_text=None):
+                        service_hint=None, sms_text=None, sms_timestamp=None):
     """The one place an OTP turns into money. Returns (price, balance).
 
     Every delivery path (IVASMS live feed, Choice SMS, generic panels) calls
@@ -2832,6 +2832,10 @@ def credit_otp_for_user(user_id, number, service=None, otp=None, price=None,
         # folder/file rate, and the dedupe key is derived from the body so the
         # same code-less SMS re-served by a panel cannot pay twice.
         otp_key = otp_dedupe_key(otp, number, sms_text)
+        if sms_timestamp:
+            # Separate identical codes from different SMS rows; a re-served
+            # row keeps the same timestamp and still dedupes.
+            otp_key = f"{otp_key}@{str(sms_timestamp).strip()}"
         window = _dedupe_window(otp)
         with _db_lock:
             conn = _get_conn()
@@ -7391,15 +7395,15 @@ def force_sub_markup():
 def send_otp_to_user_and_group(date_str, number, sms, app_name=None, service_hint=None):
     # One live event can reach us twice: the socket server emits both 'sms' and
     # 'message' on some deployments, and a reconnect replays what we missed.
-    # Without this the same SMS was posted to the group twice and paid twice.
-    # The key is bucketed by five minutes so a replay is dropped while a real
-    # resend later on still goes through.
+    # The event timestamp is part of the key, so separate SMS with the same
+    # code on the same number are each delivered while a same-second replay is
+    # dropped.
     try:
-        _bucket = int(time.time() // 300)
         _digits = re.sub(r'\D', '', str(number or ''))
         _body = re.sub(r'\s+', ' ', str(sms or '')).strip()
-        _event_key = hashlib.md5(f"{_digits}|{_body}".encode('utf-8', 'ignore')).hexdigest()
-        _bucket_key = f"live:{_bucket}:{_event_key}"
+        _ts = str(date_str or '').strip()
+        _event_key = hashlib.md5(f"{_digits}|{_body}|{_ts}".encode('utf-8', 'ignore')).hexdigest()
+        _bucket_key = f"live:{_event_key}"
         if is_otp_seen(_bucket_key):
             logger.info(f"[LIVE] duplicate event for {_digits} skipped")
             return
@@ -7441,7 +7445,8 @@ def send_otp_to_user_and_group(date_str, number, sms, app_name=None, service_hin
     if user_id:
         per_otp, new_balance = credit_otp_for_user(
             user_id, number, service=service, otp=otp,
-            service_hint=service_hint, sms_text=sms)
+            service_hint=service_hint, sms_text=sms,
+            sms_timestamp=date_str)
     else:
         per_otp, new_balance = None, None
 
@@ -7762,6 +7767,23 @@ def _mask_card_number(number):
     return html_mod.escape(raw) if raw else 'N/A'
 
 
+def _mask_group_number(number):
+    """Number shown in OTP group posts: +23470****93939.
+
+    Keeps the first 5 and last 5 digits; the middle is replaced with at
+    least 4 stars. The code itself is never masked in the group.
+    """
+    digits = re.sub(r'\D', '', str(number or ''))
+    if not digits:
+        return ''
+    if len(digits) > 10:
+        stars = max(4, len(digits) - 10)
+        return '+' + digits[:5] + '*' * stars + digits[-5:]
+    if len(digits) >= 5:
+        return '+' + digits[:2] + '****' + digits[-2:]
+    return '+' + digits
+
+
 def _card_excerpt(text, limit=900):
     """Plain-text SMS body, trimmed for the card."""
     clean = re.sub(r'\s+', ' ', strip_html_tags(str(text or ''))).strip()
@@ -7984,8 +8006,8 @@ def _otp_card_parts(number, otp, service=None, iso=None, *, sms_text=None,
                     header=None, lang=None):
     """Build the card sent to a user's DM or posted into the OTP groups.
 
-    Number: always the FULL number (dial code + every digit). Nothing is
-    masked anywhere - not in the DM card, not in the group post.
+    Number: full number in the DM card; masked in the group post
+    (+23470****93939). The OTP code is never masked.
 
     Code: when the SMS carries a code the card leads with it; when it does
     not, the card is still built and the whole SMS body is quoted, so a
@@ -8011,9 +8033,13 @@ def _otp_card_parts(number, otp, service=None, iso=None, *, sms_text=None,
     header = str(header or _card_setting('otp_card_header') or 'Matrixx').strip() or 'Matrixx'
     body = str(sms_text or '').strip()
 
-    # Full number, always: digits are shown as they are, the mask is gone.
+    # DM shows the full number. OTP group posts mask the number
+    # (+23470****93939); the OTP itself is never masked.
     digits = re.sub(r'\D', '', str(number or ''))
-    full_number = ('+' + digits) if digits else str(number or '').strip()
+    if digits:
+        full_number = _mask_group_number(digits) if for_group else ('+' + digits)
+    else:
+        full_number = str(number or '').strip()
     display_number = html_mod.escape(full_number)
 
     try:
@@ -8217,7 +8243,7 @@ def send_otp_card_dm(chat_id, number, otp, service=None, iso=None, *, sms_text=N
 
 def build_group_otp_card(number, otp, service=None, iso=None, *, sms_text=None,
                          number_link=None, channel_link=None):
-    """Group post: full number, copyable code (or the whole SMS), link buttons."""
+    """Group post: masked number, copyable code (or the whole SMS), link buttons."""
     text, kb, _fallback = _otp_card_parts(
         number, otp, service, iso, sms_text=sms_text, for_group=True,
         number_link=number_link, channel_link=channel_link)
@@ -8453,39 +8479,41 @@ def _group_chat_ids():
     return out
 
 
-def sms_dedupe_keys(sms, bucket_seconds=0):
-    """Content-based dedupe key for one panel row (current bucket first).
+def sms_dedupe_keys(sms, occurrence=0):
+    """Content + timestamp dedupe key for one panel row.
 
-    The row's own timestamp is deliberately left OUT of the key. Panels that
-    stamp every poll with "now" (or whose clock drifts) made the same SMS look
-    brand new on every cycle, so it was posted to the group again and paid
-    again. A panel keeps re-serving the same rolling window, so the key is
-    purely the code + number + body: while the row keeps coming back it stays
-    the same key and is skipped. `seen_otps` is pruned after 7 days, which is
-    the lifetime of this key.
+    The row's timestamp is part of the key, so separate SMS that carry the
+    same code on the same number with the same body are different rows and
+    each one is delivered and paid. A panel re-serving the same row keeps the
+    same timestamp, so the key stays stable and the repeat is skipped.
+    `occurrence` separates identical rows inside the same poll batch.
     """
     if not isinstance(sms, dict):
         return ['']
     code = str(sms.get('otp') or '').strip().upper()
     phone = re.sub(r'\D', '', str(sms.get('phone') or sms.get('number') or ''))
     body = re.sub(r'\s+', ' ', str(sms.get('full_text') or sms.get('message') or '')).strip()[:120]
-    digest = hashlib.md5(f"{code}|{phone}|{body}".encode('utf-8', 'ignore')).hexdigest()
-    return [f"sms:{digest}"]
+    ts = str(sms.get('timestamp') or sms.get('date') or sms.get('time') or '').strip()
+    digest = hashlib.md5(f"{code}|{phone}|{body}|{ts}".encode('utf-8', 'ignore')).hexdigest()
+    key = f"sms:{digest}"
+    if occurrence:
+        key += f":{int(occurrence)}"
+    return [key]
 
 
-def is_sms_seen(sms):
+def is_sms_seen(sms, occurrence=0):
     """True when this exact SMS was already handled in the current window."""
     try:
-        return any(is_otp_seen(k) for k in sms_dedupe_keys(sms) if k)
+        return any(is_otp_seen(k) for k in sms_dedupe_keys(sms, occurrence) if k)
     except Exception as e:
         logger.warning(f"[DEDUPE] lookup failed (continuing): {e}")
         return False
 
 
-def mark_sms_seen(sms):
+def mark_sms_seen(sms, occurrence=0):
     """Remember this SMS so no later poll can post or pay it again."""
     try:
-        keys = sms_dedupe_keys(sms)
+        keys = sms_dedupe_keys(sms, occurrence)
         if keys and keys[0]:
             mark_otp_seen(keys[0])
     except Exception as e:
@@ -8922,16 +8950,20 @@ class ChoiceSMSForwarder:
         while self.running:
             try:
                 otps = self.fetch_otps()
+                batch_occurrence = {}
                 for sms in otps:
+                    base_key = sms_dedupe_keys(sms)[0]
+                    occ = batch_occurrence.get(base_key, 0)
+                    batch_occurrence[base_key] = occ + 1
                     # First run only marks the backlog as seen; after that the
-                    # content-based key decides (see sms_dedupe_keys).
+                    # timestamp-aware key decides (see sms_dedupe_keys).
                     if first_run:
-                        mark_sms_seen(sms)
+                        mark_sms_seen(sms, occ)
                         startup_count += 1
                         continue
-                    if is_sms_seen(sms):
+                    if is_sms_seen(sms, occ):
                         continue
-                    mark_sms_seen(sms)
+                    mark_sms_seen(sms, occ)
                     # Forward the OTP in the reference group format: the
                     # service comes from the panel's own record, the number
                     # drives the flag/#ISO line, and the copy button carries
@@ -8975,7 +9007,8 @@ class ChoiceSMSForwarder:
                                         matched_user, phone_digits, service=_svc,
                                         otp=otp_plain,
                                         service_hint=sms.get('service_hint'),
-                                        sms_text=sms.get('full_text'))
+                                        sms_text=sms.get('full_text'),
+                                        sms_timestamp=sms.get('timestamp'))
                                     send_otp_card_dm(
                                         matched_user, sms.get('phone'), otp_plain,
                                         _svc, iso,
@@ -10767,14 +10800,18 @@ class SMSPanelForwarder:
                             empty_polls = 0
                 else:
                     empty_polls = 0
+                batch_occurrence = {}
                 for sms in otps:
+                    base_key = sms_dedupe_keys(sms)[0]
+                    occ = batch_occurrence.get(base_key, 0)
+                    batch_occurrence[base_key] = occ + 1
                     if first_run:
-                        mark_sms_seen(sms)
+                        mark_sms_seen(sms, occ)
                         startup_count += 1
                         continue
-                    if is_sms_seen(sms):
+                    if is_sms_seen(sms, occ):
                         continue
-                    mark_sms_seen(sms)
+                    mark_sms_seen(sms, occ)
 
                     # Reference group format: panel service, watermark
                     # number, real OTP on the copy button.
@@ -10813,7 +10850,8 @@ class SMSPanelForwarder:
                                     matched_user, phone_digits, service=_svc,
                                     otp=otp_plain,
                                     service_hint=sms.get('service_hint'),
-                                    sms_text=sms.get('full_text'))
+                                    sms_text=sms.get('full_text'),
+                                    sms_timestamp=sms.get('timestamp'))
                                 send_otp_card_dm(
                                     matched_user, sms.get('phone'), otp_plain,
                                     _svc, iso,

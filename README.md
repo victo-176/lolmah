@@ -11,7 +11,7 @@ Telegram OTP delivery and panel-forwarding bot.
 
 ## Key features
 
-- OTP cards in DM and OTP groups show the full phone number with no mask.
+- DM OTP cards show the full phone number; OTP group posts mask the number (+23470****93939) and keep the OTP unmasked.
 - The full SMS body is quoted in DM and group cards, even when a code is found.
 - Long SMS bodies are split safely for Telegram's message limit.
 - Shared group formatting uses premium emoji and safe copy buttons.

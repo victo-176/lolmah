@@ -446,17 +446,31 @@ def otp_lang_tag(iso):
     return "#AR" if str(iso or "").strip().upper() in AR_LANG_ISO else "#EN"
 
 
-def otp_number_display(number, watermark=None):
-    """Full phone number for group posts: +2348024126325.
+def mask_otp_number(number):
+    """Masked phone number for group posts: +23470****93939.
 
-    Masking is retired. The complete number is shown in every group post so
-    the reader can see all digits. `watermark` is accepted for old callers
-    and ignored.
+    Keeps the first 5 and last 5 digits; the middle becomes at least 4 stars.
+    """
+    digits = re.sub(r"\D", "", str(number or ""))
+    if not digits:
+        return ""
+    if len(digits) > 10:
+        stars = max(4, len(digits) - 10)
+        return "+" + digits[:5] + "*" * stars + digits[-5:]
+    if len(digits) >= 5:
+        return "+" + digits[:2] + "****" + digits[-2:]
+    return "+" + digits
+
+
+def otp_number_display(number, watermark=None):
+    """Masked phone number for group posts: +23470****93939.
+
+    `watermark` is accepted for old callers and ignored.
     """
     n = str(number or "").strip()
     digits = re.sub(r"\D", "", n)
     if digits:
-        return "+" + digits
+        return mask_otp_number(digits)
     return html.escape(n)
 
 
@@ -496,6 +510,7 @@ def build_otp_group_message(number, otp, service, iso=None, number_link="",
     num_disp = otp_number_display(number, watermark)
 
     # Line 1: premium flag, ISO code, premium fire, masked phone number.
+    # (The OTP itself is never masked; only the number is.)
     if iso:
         flag_glyph = "".join(chr(0x1F1E6 + ord(c) - ord("A")) for c in iso)
         flag = pe(iso, flag_glyph)

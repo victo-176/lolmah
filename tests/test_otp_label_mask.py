@@ -66,8 +66,8 @@ if "+2348012345678" not in dm_text or "🔴" in dm_text:
 group_text, keyboard = premium_emoji.build_otp_group_message(
     "+2348012345678", "123456", "A" * 100, "NG"
 )
-if "+2348012345678" not in group_text or "🔴" in group_text:
-    raise SystemExit(f"group number is not shown in full: {group_text!r}")
+if "+23480****45678" not in group_text or "+2348012345678" in group_text:
+    raise SystemExit(f"group number is not masked in +23470****93939 format: {group_text!r}")
 
 copy_label = keyboard["inline_keyboard"][0][0]["text"]
 if len(copy_label) > 64 or not copy_label.endswith(" | 123456"):
@@ -76,5 +76,5 @@ if len(copy_label) > 64 or not copy_label.endswith(" | 123456"):
 print("PASS: folder labels resolve to shortened stock app names")
 print("PASS: numeric sender IDs are preserved and folder names are not shown as services")
 print("PASS: traffic screen displays numeric sender IDs instead of SMS")
-print("PASS: bot DM and shared group show the full phone number with no mask")
+print("PASS: bot DM shows the full number and shared group masks the number (OTP unmasked)")
 print("PASS: long group app names are shortened within Telegram button limits")

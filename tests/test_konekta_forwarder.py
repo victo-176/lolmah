@@ -143,8 +143,9 @@ check("one send call", len(sent_calls) == 1, str(len(sent_calls)))
 chat_id, body, kb = sent_calls[0]
 check("sent to the group", chat_id == -1004435037471, str(chat_id))
 plain_body = re.sub(r"<[^>]+>", "", body)
-check("body shows the full phone number (no mask)",
-      "+2347020296087" in plain_body and "🔴" not in plain_body, body)
+check("body shows the masked phone number (OTP unmasked)",
+      "+23470****96087" in plain_body and "+2347020296087" not in plain_body
+      and "🔴" not in plain_body, body)
 check("body has #ISO tag", "#NG" in body, body)
 check("body quotes the full SMS", "<blockquote>" in body, body)
 check("body premiumizes to <tg-emoji>", "<tg-emoji" in premiumize(body))

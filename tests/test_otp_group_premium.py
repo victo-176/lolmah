@@ -149,8 +149,8 @@ def main():
         fails.append(f"builder text misses #ZW or still has a language tag: {text!r}")
     if "<tg-emoji" not in text:
         fails.append(f"builder text has no premium emoji: {text!r}")
-    if "+263771238206" not in text or "\U0001F534" in text:
-        fails.append(f"builder text should show the full number with no mask: {text!r}")
+    if "+26377****38206" not in text or "+263771238206" in text or "\U0001F534" in text:
+        fails.append(f"builder text should show the masked number (+23470****93939): {text!r}")
     if "PayPal" in text or "app" in text.lower():
         fails.append(f"service/app name should not appear in the group body: {text!r}")
     if not re.search(r'<tg-emoji emoji-id="\d+">🔥</tg-emoji>', text):

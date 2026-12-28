@@ -78,8 +78,9 @@ msg, kb = botmod.build_otp_group_message(sms["phone"], sms["otp"], sms["service"
 plain = re.sub(r"<[^>]+>", "", msg)
 check("body is one short line, not the SMS dump", len(plain) < 60, repr(plain))
 check("no SMS body leaked into the text", "disclose" not in plain, repr(plain))
-check("full phone number rendered (no mask)",
-      "+2347020296087" in plain and "🔴" not in plain, repr(plain))
+check("masked phone number rendered (OTP unmasked)",
+      "+23470****96087" in plain and "+2347020296087" not in plain
+      and "🔴" not in plain, repr(plain))
 check("copy button carries the real otp",
       kb["inline_keyboard"][0][0].get("copy_text", {}).get("text") == "539982",
       str(kb["inline_keyboard"][0][0]))
